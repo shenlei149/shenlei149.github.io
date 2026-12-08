@@ -4,3 +4,4 @@ nav:
     - Building Abstractions: BuildingAbstractions.md
     - The Purpose of Software Design: PurposeOfSoftwareDesign.md
     - The Visitor Design Pattern: VisitorDesignPattern.md
+    - The Strategy and Command Design Patterns: StrategyAndCommandDesignPatterns.md
