@@ -1105,3 +1105,286 @@ L8:
 	.long	.L8-.L4
 	.long	.L3-.L4
 ```
+
+## 过程
+过程（`procedure`）是软件中的一种关键抽象。它把实现特定功能的代码封装起来，指定了一组参数和一个可选的返回值，供程序其他地方调用。设计良好的软件借助过程来隐藏具体操作的实现细节，对外暴露清晰、简洁的接口，说明会计算什么、对程序状态产生什么影响。不同的编程语言中，过程的叫法不同，有函数（`function`）、方法（`method`）、子程序（`subroutine`）等，但是它们共享一组核心的通用机制。
+
+在机器语言级别实现过程调用，需要支持多项机制。以过程 P 调用过程 Q，Q 执行完后返回 P 为例，整个过程涉及以下一种或几种机制：
+
+- 传递控制（`passing control`）：进入 Q 的时候，程序计数器必须指向 Q 的起始地址，从 Q 返回时，程序计数器必须指向 P 的下一条指令。
+- 传递数据（`passing data`）：P 必须能够向 Q 传入一个或多个参数，Q 也必须能够向 P 返回一个值。
+- 分配与释放内存（`allocating and deallocating memory`）：Q 在开始执行时可能需要为局部变量分配空间，并在返回前将其释放。
+
+x86-64 使用一组专用指令配合对机器资源（寄存器和内存）的使用约定来实现过程。为了尽量压低调用的开销，x86-64 采用了一种极简主义的策略：每个过程只启用它实际需要的那部分机制。下面按照控制传递、数据传递、内存管理的顺序介绍这些机制。
+
+C 语言以及大多数编程语言的过程调用机制都有一个关键特征，这就是利用栈（`stack`）这种后进先出的内存管理规则。在 Q 执行期间，P 以及调用链上 P 之前的过程都处于挂起的状态（`suspended`），只有正在运行的 Q 需要为自己的局部变量分配新的存储空间，或者为调用下一个过程做准备。一旦 Q 返回，它分配的所有局部存储都可以立即释放。因此，程序可以用一个栈来管理过程所需的存储空间，由栈和寄存器共同承担传递控制、传递数据以及分配内存的任务。当 P 调用 Q 时，相关的控制信息和数据被压入栈顶，当 Q 返回时，这些信息随之释放。
+
+x86-64 的栈向低地址方向增长，`%rsp` 始终指向栈顶元素。数据可以通过 `pushq` 和 `popq` 指令压栈和出栈，如果只需要分配一块未指定初始值的空间，直接将 `%rsp` 减去相应字节数即可，释放时再将 `%rsp` 加上相同字节数。
+
+当 x86-64 过程所需的存储超过寄存器的容量时，就会在栈上分配空间，这个区域称为该过程的**栈帧**（`stack frame`）。栈帧用于保存返回地址、暂存寄存器值、存放局部变量，以及为调用下一个过程准备参数。下图是运行时栈最一般化的整体结构。
+
+![](./Figures/StackFrame.png)
+
+当前正在执行的过程，其栈帧总是位于栈顶。当过程 P 调用过程 Q 时，P 会先把返回地址压入栈中，记录 Q 返回之后 P 应该从何处继续执行。由于这个地址与 P 相关，因此归为 P 的栈帧的一部分。随后，Q 通过向下扩展栈边界来分配自己的栈帧，用来保存寄存器值、存放局部变量，以及为它接下来要调用的过程准备参数。大多数过程的栈帧大小固定，在过程入口处一次性分配，不过也有例外，后续会讨论。过程 P 最多可以通过寄存器传递 6 个整型值（整数和指针），如果 Q 需要的参数多于 6 个，超出的部分由 P 在调用前预先存入自己的栈帧。出于时间和空间效率的考虑，x86-64 过程只分配自己真正需要的那部分栈帧。比如多数函数参数不超过 6 个，全部可以通过寄存器传递，因此上图中有的部分不存在。许多函数根本不需要栈帧：如果所有局部变量都能放进寄存器，并且该函数不再调用其他函数（这种函数称为叶子过程，`leaf procedure`），就无需分配栈帧。
+
+把控制权从函数 P 交给函数 Q，只需要将程序计数器（PC）设置为 Q 的起始地址。等到 Q 准备返回时，处理器需要知道回到 P 的哪条指令继续执行。x86-64 使用 `call Q` 指令来实现这些操作：先把返回地址（`return address`）压入栈中，再将 PC 设置为 Q 的起始地址。返回地址就是跟在 `call` 指令之后的那条指令地址。与 `call` 配对的是 `ret` 指令，它的作用是从栈顶弹出返回地址，并把 PC 设置为该地址。下面是这两个指令的一般形式：
+
+| Instruction | Description |
+|---|---|
+| `call Label` | Procedure call |
+| `call *Operand` | Procedure call |
+| `ret` | Return from call |
+
+`objdump` 的反汇编输出中，这两条指令常常写作 `callq` 和 `retq`，后缀 `q` 仅用于强调它们是 x86-64 的 64 位版本。
+
+`call` 指令的操作数指明了被调用过程的起始地址，和跳转指令一样分为直接调用和间接调用：直接调用使用标签作为操作数，间接调用的操作数以 `*` 开头。
+
+下面是之前 `main` 调用 `multstore` 的例子，演示了 `call` 和 `ret` 的执行过程。两个函数的反汇编如下。`main` 中位于 `0x400563` 的 `call` 指令调用了 `multstore`。下图的（a）标出了执行前的状态，包括 `%rsp` 和 `%rip` 的值。执行 `call` 之后，返回地址 `0x400568` 被压入栈中，程序计数器跳转到 `multstore` 的起始地址 `0x400540`，如下图的（b）所示。当 `multstore` 执行到 `0x40054d` 的 `ret` 指令时，从栈顶弹出 `0x400568`，并跳转回 `main` 中 `call` 指令之后的地址继续执行，如下图的（c）所示。
+```
+# 0000000000400540 <multstore>:
+400540: 53					push %rbx
+400541: 48 89d3				mov %rdx, %rbx
+
+# Return from function multstore
+40054d: c3					retq
+
+# Call to multstore from main
+400563: e8 d8ffffff			callq 400540<multstore>
+400568: 48 8b542408			mov 0x8(%rsp), %rdx
+```
+
+![](./Figures/CallRet.png)
+
+下面是一个更为详细的例子。首先给出了 `main` 调用 `top`，`top` 调用 `leaf` 的反汇编代码。代码每行末尾都有一个标签，`leaf` 是 L1-L2，`top` 是 T1-T4，`main` 是 M1-M2，在后面的表中使用这些标签指代代码。表中追踪了 `main` 调用 `top(100)`、`top` 调用 `leaf(95)` 的整个过程，最后 `leaf` 返回 97 到 `top`，后者又返回 194 到 `main`。表中前三列分别是指令的标签、地址和指令，中间四列是指令执行前的状态（包括 `%rdi`、`%rax`、`%rsp` 和栈顶的值 `*%rsp`），最后一列是简要说明。`leaf` 的指令将返回值 97 写入 `%rax`，随后执行返回，从栈中弹出 `0x40054e` 并写入 PC，控制流便回到了 `top`，随后 `top` 将返回值 194 写入 `%rax`，并执行返回，最终回到 `main`。此时栈指针 `%rsp` 也恰好恢复为调用 `top` 之前的 `0x7fffffffe820`。
+
+```
+# Disassembly of leaf(long y)
+# y in %rdi
+# 0000000000400540 <leaf>:
+400540: 488d4702			lea 0x2(%rdi), %rax		L1: y+2
+400544: c3					retq					L2: Return
+# 0000000000400545 <top>:
+# Disassembly of top(long x)
+# x in %rdi
+400545: 4883ef05			sub $0x5, %rdi			T1: x-5
+400549: e8f2ffffff			callq 400540<leaf>		T2: Call `leaf(x-5)`
+40054e: 4801c0				add %rax, %rax			T3: Double result
+400551: c3					retq					T4: Return
+
+# Call to top from function main
+40055b: e8e5ffffff			callq 400545<top>		M1: Call `top(100)`
+400560: 4889c2				mov %rax, %rdx			M2: Resume
+```
+
+| Label | PC | Instruction | %rdi | %rax | %rsp | *%rsp | Description |
+|---|---|---|---|---|---|---|---|
+| M1 | 0x40055b | callq | 100 | - | 0x7fffffffe820 | - | Call `top(100)` |
+| T1 | 0x400545 | sub | 100 | - | 0x7fffffffe818 | 0x400560 | Entry of `top` |
+| T2 | 0x400549 | callq | 95 | - | 0x7fffffffe818 | 0x400560 | Call `leaf(95)` |
+| L1 | 0x400540 | lea | 95 | - | 0x7fffffffe810 | 0x40054e | Entry of `leaf` |
+| L2 | 0x400544 | retq | - | 97 | 0x7fffffffe810 | 0x40054e | Return 97 from `leaf` |
+| T3 | 0x40054e | add | - | 97 | 0x7fffffffe818 | 0x400560 | Resume `top` |
+| T4 | 0x400551 | retq | - | 194 | 0x7fffffffe818 | 0x400560 | Return 194 from `top` |
+| M2 | 0x400560 | mov | - | 194 | 0x7fffffffe820 | - | Resume `main` |
+
+除了在调用和返回时转移控制流，过程的调用常常还需要传入参数和返回结果。在 x86-64 中，数据传送主要通过寄存器，比如前面通过 `%rdi` 等寄存器传入数据，通过 `%rax` 带回结果。当过程 P 调用过程 Q 时，P 必须先将参数放入约定的寄存器，当 Q 返回后，P 再从 `%rax` 中读取返回值。
+
+x86-64 最多允许通过寄存器传递 6 个整型（整数或指针）参数。参数按其在参数列表中的位置依次分配寄存器，顺序为 `%rdi`、`%rsi`、`%rdx`、`%rcx`、`%r8` 和 `%r9`。若参数宽度小于 64 位，则使用对应 64 位寄存器的低位子寄存器来访问（例如，第 1 个参数若是 32 位，就用 `%edi`）。下表是全部可能的情况。
+
+| Operand size | Argument 1 | Argument 2 | Argument 3 | Argument 4 | Argument 5 | Argument 6 |
+|---|---|---|---|---|---|---|
+| 64 | `%rdi` | `%rsi` | `%rdx` | `%rcx` | `%r8` | `%r9` |
+| 32 | `%edi` | `%esi` | `%edx` | `%ecx` | `%r8d` | `%r9d` |
+| 16 | `%di` | `%si` | `%dx` | `%cx` | `%r8w` | `%r9w` |
+| 8 | `%dil` | `%sil` | `%dl` | `%cl` | `%r8b` | `%r9b` |
+
+如果参数超过了 6 个，需要使用栈来传递。假定过程 P 有 $n$（$n>6$）个参数，那么 P 就需要分配一个栈帧，为第 7 个到第 $n$ 个参数留出空间，参见之前栈帧图中蓝色的部分。通过栈传递的所有参数，其占用的空间都会向上对齐到 8 字节的倍数。参数就位之后，再调用 `call` 将控制权交给 Q。Q 既可以从寄存器读取前 6 个参数，也能从栈上读取其余参数。如果 Q 自身还要调用参数超过 6 个的函数，同样可以在自己的栈帧中留出空间，即之前图中的参数构造区（`argument build area`）。
+
+下面的 C 函数有 8 个参数，并且各参数的长度各不相同。前面 6 个参数通过寄存器传递，最后两个通过栈传入。汇编代码中 `add` 使用了不同长度的变体用于不同长度的整型数。
+```c
+void proc(long a1, long *a1p, int a2, int *a2p, short a3, short *a3p, char a4, char *a4p)
+{
+	*a1p += a1;
+	*a2p += a2;
+	*a3p += a3;
+	*a4p += a4;
+}
+```
+```
+# void proc(a1, a1p, a2, a2p, a3, a3p, a4, a4p)
+# Arguments passed as follows:
+# a1 in %rdi (64bits)
+# a1p in %rsi (64bits)
+# a2 in %edx (32bits)
+# a2p in %rcx (64bits)
+# a3 in %r8w (16bits)
+# a3p in %r9 (64bits)
+# a4 at %rsp+8 (8bits)
+# a4p at %rsp+16 (64bits)
+proc:
+	movq 16(%rsp), %rax		# Fetch a4p (64bits)
+	addq %rdi, (%rsi)		# *a1p += a1 (64bits)
+	addl %edx, (%rcx)		# *a2p += a2 (32bits)
+	addw %r8w, (%r9)		# *a3p += a3 (16bits)
+	movl 8(%rsp), %edx		# Fetch a4 (8bits)
+	addb %dl, (%rax)		# *a4p += a4 (8bits)
+	ret
+```
+
+在遇到下面几种情况的时候，局部变量必须放在内存里面：
+
+- 寄存器数量不足以放下所有的局部数据
+- 对局部变量使用了取地址运算符 `&`，因此必须生成它的地址
+- 某些局部变量是数组或者结构体，必须通过数组或者结构体的引用来访问
+
+过程通过减小栈指针 `%rsp` 来为局部变量分配空间，从而将它们存放在栈上，参考之前的图中局部变量（`local variables`）部分。
+
+下面的代码展示了如何处理取地址运算符。`swap_add` 交换 `xp` 和 `yp` 所指向的两个值并返回它们的和，`caller` 创建了两个局部变量 `arg1` 和 `arg2`，并将它们的指针传递给 `swap_add`。`caller` 的汇编代码首先将 `%rsp` 减去 16 来分配空间，`&arg2` 是栈顶加 8，`&arg1` 是栈顶，偏移为 0。调用完 `swap_add` 之后，`caller` 从栈中取回这两个值，计算差值，再乘以 `%rax` 中保存的 `swap_add` 返回值。最后将 `%rsp` 加上 16 来释放空间。也就是说运行时栈提供了一种简单的机制，需要时分配局部存储，函数结束时释放。
+
+```c
+long swap_add(long *xp, long *yp)
+{
+	long x = *xp;
+	long y = *yp;
+	*xp = y;
+	*yp = x;
+	return x + y;
+}
+
+long caller()
+{
+	long arg1 = 534;
+	long arg2 = 1057;
+	long sum = swap_add(&arg1, &arg2);
+	long diff = arg1 - arg2;
+	return sum * diff;
+}
+```
+```
+# long caller()
+caller:
+	subq $16, %rsp			# Allocate 16 bytes for stack frame
+	movq $534, (%rsp)		# Store 534 in arg1
+	movq $1057, 8(%rsp)		# Store 1057 in arg2
+	leaq 8(%rsp), %rsi		# Compute &arg2 as second argument
+	movq %rsp, %rdi			# Compute &arg1 as first argument
+	call swap_add			# Call swap_add(&arg1,&arg2)
+	movq (%rsp), %rdx		# Get arg1
+	subq 8(%rsp), %rdx		# Compute diff = arg1 - arg2
+	imulq %rdx, %rax		# Compute sum * diff
+	addq $16, %rsp			# Deallocate stack frame
+	ret						# Return
+```
+
+下面是一个更复杂的例子，既要为局部变量分配栈空间，又要传递 8 个参数给 `proc` 函数。`call_proc` 的汇编中很多指令都是在为调用 `proc` 做准备。首先分配了 32 字节的空间，字节 24-31 放 `x1`，字节 20-23 放 `x2`，字节 18-19 放 `x3`，字节 17 放 `x4`。然后用 `leaq` 生成它们的地址。第七个参数（值 4）和第八个参数（指针 `&x4`）分别放在了相对 `%rsp` 偏移为 0 和 8 的位置。然后调用 `proc` 函数。控制权回到 `call_proc` 之后，代码重新从栈中读取四个局部变量进行后续的运算。最后把 `%rsp` 加上 32 来释放栈空间。
+```c
+long call_proc()
+{
+	long x1 = 1;
+	int x2 = 2;
+	short x3 = 3;
+	char x4 = 4;
+	proc(x1, &x1, x2, &x2, x3, &x3, x4, &x4);
+	return (x1 + x2) * (x3 - x4);
+}
+```
+```
+# long call_proc()
+call_proc:
+	# Set up arguments to proc
+	subq $32, %rsp			# Allocate 32-byte stack frame
+	movq $1, 24(%rsp)		# Store 1 in x1
+	movl $2, 20(%rsp)		# Store 2 in x2
+	movw $3, 18(%rsp)		# Store 3 in x3
+	movb $4, 17(%rsp)		# Store 4 in x4
+	leaq 17(%rsp), %rax		# Create &x4
+	movq %rax, 8(%rsp)		# Store &x4 as argument 8
+	movl $4, (%rsp)			# Store 4 as argument 7
+	leaq 18(%rsp), %r9		# Pass &x3 as argument 6
+	movl $3, %r8d			# Pass 3 as argument 5
+	leaq 20(%rsp), %rcx		# Pass &x2 as argument 4
+	movl $2, %edx			# Pass 2 as argument 3
+	leaq 24(%rsp), %rsi		# Pass &x1 as argument 2
+	movl $1, %edi			# Pass 1 as argument 1
+
+	# Call proc
+	call proc				# Call proc
+
+	# Retrieve changes to memory
+	movslq 20(%rsp), %rdx	# Get x2 and convert to long
+	addq 24(%rsp), %rdx		# Compute x1+x2
+	movswl 18(%rsp), %eax	# Get x3 and convert to int
+	movsbl 17(%rsp), %ecx	# Get x4 and convert to int
+	subl %ecx, %eax			# Compute x3-x4
+	cltq					# Convert to long
+	imulq %rdx, %rax		# Compute (x1+x2)*(x3-x4)
+	addq $32, %rsp			# Deallocate stack frame
+	ret
+```
+
+寄存器组是所有过程共享的资源，尽管同一时刻只有一个过程处于活动的状态，但是必须保证当调用者调用被调用者的时候，被调用者不会破坏调用者后续还要使用的寄存器值。为此，x86-64 制定了一套统一的寄存器使用约定，所有的过程都要遵守。`%rbx`、`%rbp` 和 `%r12`-`%r15` 是被调用者保存寄存器（`callee-saved`）。当 P 调用 Q 的时候，Q 必须保证自己在返回给 P 时，这些寄存器的值和进入 Q 时完全一致。Q 可以不去修改这些寄存器，或者把原来的值保存到栈上，使用后再在返回前从栈中恢复。这就是之前图中保存寄存器（`saved register`）的栈帧区域。这样，P 就可以放心地把局部变量放进被调用者保存寄存器中，调用 Q，返回后这些寄存器的值仍然保持不变。除了上述寄存器和 `%rsp` 之外，其余寄存器都是调用者保存寄存器（`caller-saved`），这意味着任何过程都可以自由使用它们。如果 P 使用了这类寄存器存放局部变量，那么调用 Q 之前必须自行先把数据保存起来，因为 Q 可以随意修改这些寄存器的值。
+
+下面是一个例子，函数 P 两次调用函数 Q，第一次调用期间必须保存 `x` 的值供后面使用，第二次调用期间必须保存第一次调用计算得到的 `Q(y)` 的结果供后面使用。汇编代码中，先把两个寄存器的值保存起来，第一次调用 Q 之前把 `x` 备份到了 `%rbp`，第一次调用 Q 之后把 `Q(y)` 的结果保存到了 `%rbx`，第二次调用 Q 之后再把两者相加。最后从栈中弹出恢复这两个寄存器的值。
+```c
+long P(long x, long y)
+{
+	long u = Q(y);
+	long v = Q(x);
+	return u + v;
+}
+```
+```
+# long P(long x, long y)
+# x in %rdi, y in %rsi
+P:
+	pushq %rbp			# Save %rbp
+	pushq %rbx			# Save %rbx
+	subq $8, %rsp		# Align stack frame
+	movq %rdi, %rbp		# Save x
+	movq %rsi, %rdi		# Move y to first argument
+	call Q				# Call Q(y)
+	movq %rax, %rbx		# Save result
+	movq %rbp, %rdi		# Move x to first argument
+	call Q				# Call Q(x)
+	addq %rbx, %rax		# Add saved Q(y) to Q(x)
+	addq $8, %rsp		# Deallocate last part of stack
+	popq %rbx			# Restore %rbx
+	popq %rbp			# Restore %rbp
+	ret
+```
+
+上述逻辑天然地支持递归函数的实现，因为每次调用都会保存必要的寄存器值，保证了每一层调用的局部变量不会被后续调用破坏。下面的例子展示了一个递归实现的阶乘函数。汇编代码用 `%rbx` 保存参数 `n`，以便在递归调用返回后仍然可以使用。根据栈的规则和寄存器保存约定，当递归调用 `rfact(n-1)` 之后，递归调用的结果存放在 `%rax` 中，同时当前层的 `n` 依然完好地保存在 `%rbx` 中。最后将两者相乘得到最终的结果。
+```c
+long rfact(long n)
+{
+	long result;
+	if (n <= 1)
+	{
+		result = 1;
+	}
+	else
+	{
+		result = n * rfact(n - 1);
+	}
+
+	return result;
+}
+```
+```
+# long rfact(long n)
+# n in %rdi
+rfact:
+	pushq %rbx				# Save %rbx
+	movq %rdi, %rbx			# Store n in callee-saved register
+	movl $1, %eax			# Set return value = 1
+	cmpq $1, %rdi			# Compare n:1
+	jle .L35				# If <=, goto done
+	leaq -1(%rdi), %rdi		# Compute n-1
+	call rfact				# Call rfact(n-1)
+	imulq %rbx, %rax		# Multiply result by n
+.L35:						# done:
+	popq %rbx				# Restore %rbx
+	ret
+```
+
+从这个例子可以看出来，递归调用和普通的函数调用并没有什么区别。栈机制为每一次调用都开辟了私有的存储区域，它们用于保存返回地址和被调用者保存的寄存器值，必要时还可以存放局部变量，同时栈的分配与释放顺序天然匹配函数的调用与返回。这套机制还能支持更复杂的调用方式，比如相互递归调用。
