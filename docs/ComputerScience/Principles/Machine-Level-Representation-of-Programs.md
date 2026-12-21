@@ -1140,7 +1140,7 @@ x86-64 的栈向低地址方向增长，`%rsp` 始终指向栈顶元素。数据
 `call` 指令的操作数指明了被调用过程的起始地址，和跳转指令一样分为直接调用和间接调用：直接调用使用标签作为操作数，间接调用的操作数以 `*` 开头。
 
 下面是之前 `main` 调用 `multstore` 的例子，演示了 `call` 和 `ret` 的执行过程。两个函数的反汇编如下。`main` 中位于 `0x400563` 的 `call` 指令调用了 `multstore`。下图的（a）标出了执行前的状态，包括 `%rsp` 和 `%rip` 的值。执行 `call` 之后，返回地址 `0x400568` 被压入栈中，程序计数器跳转到 `multstore` 的起始地址 `0x400540`，如下图的（b）所示。当 `multstore` 执行到 `0x40054d` 的 `ret` 指令时，从栈顶弹出 `0x400568`，并跳转回 `main` 中 `call` 指令之后的地址继续执行，如下图的（c）所示。
-```
+```asm
 # 0000000000400540 <multstore>:
 400540: 53					push %rbx
 400541: 48 89d3				mov %rdx, %rbx
@@ -1157,7 +1157,7 @@ x86-64 的栈向低地址方向增长，`%rsp` 始终指向栈顶元素。数据
 
 下面是一个更为详细的例子。首先给出了 `main` 调用 `top`，`top` 调用 `leaf` 的反汇编代码。代码每行末尾都有一个标签，`leaf` 是 L1-L2，`top` 是 T1-T4，`main` 是 M1-M2，在后面的表中使用这些标签指代代码。表中追踪了 `main` 调用 `top(100)`、`top` 调用 `leaf(95)` 的整个过程，最后 `leaf` 返回 97 到 `top`，后者又返回 194 到 `main`。表中前三列分别是指令的标签、地址和指令，中间四列是指令执行前的状态（包括 `%rdi`、`%rax`、`%rsp` 和栈顶的值 `*%rsp`），最后一列是简要说明。`leaf` 的指令将返回值 97 写入 `%rax`，随后执行返回，从栈中弹出 `0x40054e` 并写入 PC，控制流便回到了 `top`，随后 `top` 将返回值 194 写入 `%rax`，并执行返回，最终回到 `main`。此时栈指针 `%rsp` 也恰好恢复为调用 `top` 之前的 `0x7fffffffe820`。
 
-```
+```asm
 # Disassembly of leaf(long y)
 # y in %rdi
 # 0000000000400540 <leaf>:
@@ -1210,7 +1210,7 @@ void proc(long a1, long *a1p, int a2, int *a2p, short a3, short *a3p, char a4, c
 	*a4p += a4;
 }
 ```
-```
+```asm
 # void proc(a1, a1p, a2, a2p, a3, a3p, a4, a4p)
 # Arguments passed as follows:
 # a1 in %rdi (64bits)
@@ -1260,7 +1260,7 @@ long caller()
 	return sum * diff;
 }
 ```
-```
+```asm
 # long caller()
 caller:
 	subq $16, %rsp			# Allocate 16 bytes for stack frame
@@ -1288,7 +1288,7 @@ long call_proc()
 	return (x1 + x2) * (x3 - x4);
 }
 ```
-```
+```asm
 # long call_proc()
 call_proc:
 	# Set up arguments to proc
@@ -1333,7 +1333,7 @@ long P(long x, long y)
 	return u + v;
 }
 ```
-```
+```asm
 # long P(long x, long y)
 # x in %rdi, y in %rsi
 P:
@@ -1370,7 +1370,7 @@ long rfact(long n)
 	return result;
 }
 ```
-```
+```asm
 # long rfact(long n)
 # n in %rdi
 rfact:
@@ -1388,3 +1388,183 @@ rfact:
 ```
 
 从这个例子可以看出来，递归调用和普通的函数调用并没有什么区别。栈机制为每一次调用都开辟了私有的存储区域，它们用于保存返回地址和被调用者保存的寄存器值，必要时还可以存放局部变量，同时栈的分配与释放顺序天然匹配函数的调用与返回。这套机制还能支持更复杂的调用方式，比如相互递归调用。
+
+## 数组的分配与访问
+C 语言中的数组是连续的内存块，用于存储相同类型的元素。C 的数组实现很简单，因此翻译成机器代码也相当直接。C 语言的一个特性是数组名本身就是数组首元素的地址，这使得数组元素的访问可以通过指针运算来实现，并且这些指针可以进行算术运算。这些运算在机器指令中被翻译为地址计算。编译器相当擅长简化数组中的地址运算，因此 C 代码与机器代码之间的对应关系可能不是特别容易识别。
+
+大小为常量 `N` 的数据类型 `T` 的数组声明是 `T A[N]`，如果 `T` 类型的字节数是 $L$，那么这个声明在内存中分配了一块 $L\cdot N$ 字节的区域，并引入标识符 `A`，它可以用作指向数组首元素的指针。数组元素可以通过整数索引 $0$ 到 $N-1$ 访问，假定 `A` 的起始地址为 $x_A$，那么第 $i$ 个元素存放在地址 $x_A + L \cdot i$ 处。
+
+下面是四个数组声明，`A` 包含 12 个单字节的 `char`，`C` 包含 6 个整数，每个占 4 字节，`B` 和 `D` 都是指针数组，因此每个元素占 8 字节。
+
+```c
+char A[12];
+char *B[8];
+int C[6];
+double *D[5];
+```
+
+这几个声明的数组具有如下参数：
+
+| Array | Element size | Total size | Start address | Element $i$ |
+|---|---|---|---|---|
+| `A` | 1 | 12 | $x_A$ | $x_A + i$ |
+| `B` | 8 | 64 | $x_B$ | $x_B + 8i$ |
+| `C` | 4 | 24 | $x_C$ | $x_C + 4i$ |
+| `D` | 8 | 40 | $x_D$ | $x_D + 8i$ |
+
+x86-64 的访存指令便于访问数组。例如，设 `E` 是 `int` 数组，要计算 `E[i]`，其中 `E` 的地址存于 `%rdx`，$i$ 存于 `%rcx`。则指令 `movl (%rdx, %rcx, 4), %eax` 计算的就是地址 $x_E+4i$，读取该内存位置的值，并将结果复制到 `%eax`。允许的缩放因子 1、2、4、8 覆盖了常用基本数据类型的大小。
+
+C 代码允许进行指针的算术运算，计算的时候按照数据类型的大小进行缩放。如果 `p` 指向类型为 `T` 的数组元素，值是 $x_p$，那么 `p + i` 实际上对应地址 $x_p + L \cdot i$，其中 $L$ 是类型 `T` 的字节数。
+
+一元运算符 `&` 表示生成指针，`*` 表示解引用指针。如果表达式 `Expr` 表示一个对象，那么 `&Expr` 给出该对象的地址，类型为指向该对象的指针。如果表达式 `AExpr` 表示地址，那么 `*AExpr` 给出该地址处存储的对象，其类型为该指针所指向的类型。因此 `Expr` 和 `*&Expr` 是等价的。数组下标既可以用于数组也可以用于指针，`E[i]` 实际上等价于 `*(E+i)`。
+
+假定 `E` 是一个 `int` 数组，起始地址位于 `%rdx`，整数索引 `i` 位于 `%rcx`，下表是一些关于 `E` 的表达式以及汇编代码。
+
+| Expression | Type | Value | Assembly code |
+|--|--|--|--|
+| `E` | `int*` | $x_E$ | `movq %rdx, %rax` |
+| `E[0]` | `int` | $M[x_E]$ | `movl (%rdx), %eax` |
+| `E[i]` | `int` | $M[x_E+4i]$ | `movl (%rdx, %rcx, 4), %eax` |
+| `&E[2]` | `int*` | $x_E+8$ | `leaq 8(%rdx), %rax` |
+| `E+i-1` | `int*` | $x_E+4i-4$ | `leaq -4(%rdx, %rcx, 4), %rax` |
+| `*(E+i-3)` | `int` | $M[x_E+4i-12]$ | `movl -12(%rdx, %rcx, 4), %eax` |
+| `&E[i]-E` | `long` | $i$ | `movq %rcx, %rax` |
+
+上述返回数组元素的操作结果是 `int` 类型，因此使用 4 字节操作，比如 `movl` 和对应的寄存器 `%eax`。返回指针的运算结果是 `int*` 类型，因此使用 8 字节操作，比如 `leaq` 和对应的寄存器 `%rax`。最后一个例子表明同一数据结构内的两个指针可以相减，结果类型为 `long`，其值等于两个地址之差除以数据类型的大小。
+
+上述数组的分配和访问也适用于数组的数组。比如声明 `int A[5][3]` 等价于
+```c
+typedef int row3_t[3];
+row3_t A[5];
+```
+`row3_t` 是一个新类型，被定义为包含三个整数的数组，数组 `A` 包含 5 个这样的数组元素，每个需要 12 个字节存储，数组的总大小是 $4\cdot 5\cdot 3=60$ 字节。
+
+我们也可以将其看作是一个五行三列的数组，从 `A[0][0]` 到 `A[4][2]`。元素按照行优先（`row-major`）的存储方式，先放第 0 行 `A[0]` 的所有元素，再放第 1 行 `A[1]` 的所有元素，依此类推，如下图所示。
+
+![](./Figures/RowMajor.png)
+
+一般而言，数组 `T D[R][C]` 的元素 `D[i][j]` 的内存地址为 $x_D+L(C\cdot i+j)$，其中 $L$ 是类型 `T` 的字节数。
+
+访问多维数组元素时，编译器生成代码计算所需的偏移量，再用 `mov` 指令读取或写入该内存位置的值。假定 `A` 是 `int A[5][3]`，起始地址存于 `%rdi`，整数索引 `i` 和 `j` 分别存于 `%rsi` 和 `%rdx`，则访问 `A[i][j]` 的汇编代码如下：
+
+```asm
+leaq (%rsi,%rsi,2), %rax		# Compute 3i
+leaq (%rdi,%rax,4), %rax		# Compute x_A+12i
+movl (%rax,%rdx,4), %eax		# Read from M[x_A+12i+4j]
+```
+
+针对定长的多维数组的代码，编译器能够进行多种优化。比如下面这段 C 代码，计算矩阵 `A` 的第 `i` 行和矩阵 `B` 的第 `k` 列的内积。
+```c
+#define N 16
+typedef int fix_matrix[N][N];
+
+int fix_prod_ele(fix_matrix A, fix_matrix B, long i, long k)
+{
+	long j;
+	int result = 0;
+	for (j = 0; j < N; j++)
+	{
+		result += A[i][j] * B[j][k];
+	}
+	return result;
+}
+```
+下面是与优化后的汇编代码等价的 C 语言代码，消除了整数索引 `j`。首先生成了指向 `A` 的第 `i` 行的元素的指针 `Aptr` 和指向 `B` 的第 `k` 列的元素的指针 `Bptr`，`Bend` 是假想的第 `N` 行的指针，用于判断循环结束。每次迭代，`Aptr` 自增指向下一个元素，`Bptr` 增加 `N` 指向下一行对应的元素。
+```c
+int fix_prod_ele_opt(fix_matrix A, fix_matrix B, long i, long k)
+{
+	int *Aptr = &A[i][0]; /* Points to elements in row i of A */
+	int *Bptr = &B[0][k]; /* Points to elements in column k of B */
+	int *Bend = &B[N][k]; /* Marks stopping point for Bptr */
+	int result = 0;
+	do
+	{							 /* No need for initial test */
+		result += *Aptr * *Bptr; /* Add next product to sum */
+		Aptr++;					 /* Move Aptr to next column */
+		Bptr += N;				 /* Move Bptr to next row */
+	} while (Bptr != Bend); /* Test for stopping point */
+
+	return result;
+}
+```
+下面是与之对应的汇编代码。
+```asm
+# int fix_prod_ele_opt(fix_matrix A, fix_matrix B, long i, long k)
+# A in %rdi, B in %rsi, i in %rdx, k in %rcx
+fix_prod_ele:
+	salq $6, %rdx				# Compute 64 * i
+	addq %rdx,%rdi				# Compute Aptr = x_A + 64i = &A[i][0]
+	leaq (%rsi,%rcx,4), %rcx	# Compute Bptr = x_B + 4k = &B[0][k]
+	leaq 1024(%rcx),%rsi		# Compute Bend = x_B + 4k + 1024 = &B[N][k]
+	movl $0,%eax				# Set result = 0
+.L7:							# loop:
+	movl (%rdi),%edx			# Read *Aptr
+	imull (%rcx),%edx			# Multiply by *Bptr
+	addl %edx,%eax				# Add to result
+	addq $4, %rdi				# Increment Aptr++
+	addq $64,%rcx				# Increment Bptr += N
+	cmpq %rsi, %rcx				# Compare Bptr:Bend
+	jne .L7						# If !=, go to loop
+	rep;ret						# Return
+```
+
+ISO C99 引入了新的功能，数组的各个维度的大小可以在运行时确定，也就是说可以是一个表达式。比如 `int A[expr1][expr2]` 就是声明了一个变长数组，可以声明为局部变量，也可以声明为函数参数。下面的函数就是返回 $n\times n$ 数组中的第 $i$ 行第 $j$ 列的元素。注意，参数 `n` 必须在参数 `A[n][n]` 之前，这样函数在处理数组参数时就能计算数组各维的大小。
+```c
+int var_ele(long n, int A[n][n], long i, long j) { return A[i][j]; }
+```
+下面是 `gcc` 生成的汇编代码。这段代码中，将第 $i$ 行第 $j$ 列的元素引用计算为 $M[x_A+4(ni)+4j]$，这和之前计算固定长度数组的元素类似，不过这里参数 `n` 参与了计算，因此寄存器的使用发生了变化，同时这里使用了乘法指令来计算 $ni$ 而不是使用 `leaq` 指令计算 $3i$。在某些处理器上，这个乘法可能会带来显著的性能开销，不过在当前这种情况下是无法避免的。
+```asm
+# int var_ele(long n, int A[n][n], long i, long j)
+# n in %rdi, A in %rsi, i in %rdx, j in %rcx
+var_ele:
+	imulq %rdx, %rdi				# Compute n * i
+	leaq (%rsi, %rdi, 4), %rax		# Compute xA+4(ni)
+	movl (%rax, %rcx, 4), %eax		# Read from M[xA+4(ni)+4j]
+	ret
+```
+
+在循环中访问变长数组时，编译器往往可以利用访问模式的规律性，优化索引计算。比如下面的代码是计算两个 $n\times n$ 矩阵 `A` 和 `B` 的乘积的第 $i$ 行第 $k$ 列的元素。
+```c
+/*Compute the element at row i and column k of variable matrix product*/
+int var_prod_ele(long n, int A[n][n], int B[n][n], long i, long k)
+{
+	int result = 0;
+
+	for (long j = 0; j < n; j++)
+	{
+		result += A[i][j] * B[j][k];
+	}
+
+	return result;
+}
+```
+下面是根据 `gcc` 生成的汇编代码改写的 C 代码。这里与定长数组的优化代码风格不同，这只是编译器做的选择罢了，不是这两个函数在本质上有不同。这里保留了循环变量 `j`，既用来判断循环何时结束，也用来索引数组元素。
+```c
+/*Compute the element at row i and column k of variable matrix product using pointer optimization*/
+int var_prod_ele_opt(long n, int A[n][n], int B[n][n], long i, long k)
+{
+	int *Arow = A[i];
+	int *Bptr = &B[0][k];
+	int result = 0;
+	for (long j = 0; j < n; j++)
+	{
+		result += Arow[j] * *Bptr;
+		Bptr += n;
+	}
+
+	return result;
+}
+```
+下面是循环的汇编代码，程序既使用了按比例缩放后的值 $4n$ 来递增 `Bptr`，也使用了 $n$ 的值来检查循环边界。由于指针运算会进行相应的比例缩放，因此 C 代码中隐藏了这两个值的区别。
+```asm
+# Registers: n in %rdi, Arow in %rsi, Bptr in %rcx
+# 4n in %r9, result in %eax, j in %rdx
+.L24:							# loop:
+	movl (%rsi,%rdx,4), %r8d	# Read Arow[j]
+	imull (%rcx), %r8d			# Multiply by *Bptr
+	addl %r8d, %eax				# Add to result
+	addq $1, %rdx				# j++
+	addq %r9,%rcx				# Bptr += n
+	cmpq %rdi, %rdx				# Compare j: n
+	jne .L24					# If !=, go to loop
+```
