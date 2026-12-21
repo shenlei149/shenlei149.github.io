@@ -1568,3 +1568,149 @@ int var_prod_ele_opt(long n, int A[n][n], int B[n][n], long i, long k)
 	cmpq %rdi, %rdx				# Compare j: n
 	jne .L24					# If !=, go to loop
 ```
+
+## 异构数据结构
+C 语言提供了两种机制将不同类型的对象组合起来创建出新的数据类型：结构体（`struct`）和联合（`union`），前者将多个对象聚合为一个整体，后者允许以不同类型引用同一个对象。
+
+C 的 `struct` 声明的结构体存储在连续的一段内存中，指向结构体的指针就是其第一个字节的地址。编译器为每种结构体维护相关的信息，记录各个字段（`field`）的偏移量，当引用这些字段时，编译器会根据偏移量生成相应的内存访问指令。比如下面的结构体声明包含了四个字段，两个 4 字节的 `int` 值，一个包含两个元素的 `int` 数组，以及一个 8 字节的指向整数的指针，共占 24 个字节。
+```c
+struct rec
+{
+	int i;
+	int j;
+	int a[2];
+	int *p;
+};
+```
+为了访问结构体的字段，编译器生成的代码会将相应的偏移量加到结构体地址上。假如类型为 `struct rec*` 的变量 `r` 位于寄存器 `%rdi` 中，下面的汇编代码将 `r->i` 复制到字段 `r->j`。字段 `i` 的偏移量为 0，这个字段的地址就是 `r` 的地址，为了将数据存储到字段 `j`，代码将偏移量 4 加到 `r` 所指向的地址上。
+```asm
+# Registers: r in %rdi
+movl (%rdi), %eax		# Get r->i
+movl %eax, 4(%rdi)		# Store in r->j
+```
+为了生成结构体某个对象的指针，只需要将这个字段的偏移量加到结构体地址上即可。例如加上偏移量 $8+4\cdot 1$ 就可以生成指针 `&(r->a[1])`。
+```asm
+# Registers: r in %rdi, i in %rsi
+leaq 8(%rdi,%rsi,4), %rax		# Set %rax to &r->a[i]
+```
+下面看一个综合的示例。下面的代码实现语句 `r->p = &r->a[r->i + r->j]`：
+```asm
+# Registers: r in %rdi
+movl (%rdi), %eax			# Get r->i
+addl 4(%rdi), %eax			# Add r->j
+leaq 8(%rdi,%rax,4), %rax	# Set %rax to &r->a[r->i + r->j]
+movq %rax, 16(%rdi)			# Store in r->p
+```
+从这些例子可以看出来，机器代码中没有任何关于字段声明或者字段名称的信息，所有的访问都是通过偏移量来实现的。
+
+`union` 语法和 `struct` 类似，但是语义大不相同。各个字段引用的不是不同的内存块而是同一个内存块。
+
+下面两个声明在 x86-64 机器上编译，各个字段偏移量如下表所示。
+```c
+struct S3
+{
+	char c;
+	int i[2];
+	double v;
+};
+
+union U3
+{
+	char c;
+	int i[2];
+	double v;
+};
+```
+
+| Type | `c` | `i` | `v` | Size |
+|------|-----|-----|-----|------|
+| `S3` | 0 | 4 | 16 | 24 |
+| `U3` | 0 | 0 | 0 | 8 |
+
+对于指向 `union U3` 的指针 `p`，`p->c`、`p->i` 和 `p->v` 的偏移量都是 0，都指向数据结构起始的位置。还要注意的是 `union` 的总大小由大小最大的字段决定，同时满足对齐（`alignment`）的要求。
+
+`union` 在一些场景很有用，不过由于它绕过了 C 类型系统提供的安全保障，也可能导致棘手的问题。
+
+一个应用场景是事先知道某个数据结构中两个字段的使用是互斥的，那么将这两个字段声明为 `union` 而不是 `struct` 可以减少内存的使用。比如我们想实现一种二叉树，其中每个叶子节点有两个 `double` 数据值，而每个内部节点都包含指向两个子节点的指针但是不包含数据，如果将其声明为
+```c
+struct node_s
+{
+	struct node_s *left;
+	struct node_s *right;
+	double data[2];
+};
+```
+那么每个节点都需要 32 字节，不管是哪种情况，都浪费了一半空间。如果将其声明为
+```c
+union node_u
+{
+	struct
+	{
+		union node_u *left;
+		union node_u *right;
+	} internal;
+
+	double data[2];
+};
+```
+那么每个节点只需要 16 字节。不过这里无法判断一个给定的节点是叶子节点还是内部节点。常用的解决方法是引入一个枚举类型，定义 `union` 的各种可能性。
+```c
+typedef enum
+{
+	N_LEAF,
+	N_INTERNAL
+} nodetype_t;
+
+struct node_t
+{
+	nodetype_t type;
+
+	union
+	{
+		struct
+		{
+			struct node_t *left;
+			struct node_t *right;
+		} internal;
+
+		double data[2];
+	} info;
+};
+```
+不过这样需要占用 24 字节，数据 `info` 占用 16 字节，`type` 占用 4 字节，两者之间为了对齐还需要 4 字节的填充（`padding`）。这个例子节省的空间可能不够显著，对于字段更多的数据结构而言，节省空间会更有说服力。
+
+`union` 还可以用来访问不同数据类型的位模式。比如下面的从 `double` 到 `unsigned long` 的强制转换，除了 `d` 是 `+0.0` 之外，`u` 和 `d` 的二进制表示完全不同。
+```c
+unsigned long u = (unsigned long)d;
+```
+
+下面这段代码中，我们使用 `union`，结果就是 `d` 和 `u` 有相同的二进制表示，不过 `u` 和 `d` 的数值就没有任何关联了。
+```c
+unsigned long double2bits(double d)
+{
+	union
+	{
+		double d;
+		unsigned long u;
+	} temp;
+
+	temp.d = d;
+	return temp.u;
+}
+```
+
+在使用 `union` 时，字节顺序可能变得很重要了。比如我们编写一个函数，利用两个 4 字节的 `unsigned` 构造一个 8 字节的 `double`。如果是小端的机器，参数 `word0` 将成为 `d` 的低位 4 字节，`word1` 将成为高位 4 字节。反之在大端机器上，两个参数的作用正好相反。
+```c
+double uu2double(unsigned word0, unsigned word1)
+{
+	union
+	{
+		double d;
+		unsigned u[2];
+	} temp;
+
+	temp.u[0] = word0;
+	temp.u[1] = word1;
+	return temp.d;
+}
+```
