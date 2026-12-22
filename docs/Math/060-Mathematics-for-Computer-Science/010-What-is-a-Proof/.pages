@@ -1,3 +1,5 @@
 nav:
     - 010 什么是证明 What is a Proof: README.md
-    - 010 命题 Propositions: 010-Propositions.md
+    - 010 命题与谓词 Propositions and Predicates: 010-Propositions-and-Predicates.md
+    - 020 公理与公理化方法 Axioms and the Axiomatic Method: 020-Axioms-and-the-Axiomatic-Method.md
+    - 030 基本证明方法 Basic Proof Methods: 030-Proof-Methods.md

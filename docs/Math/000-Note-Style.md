@@ -21,7 +21,7 @@
 ## 三、正文与术语
 
 - 中文用全角标点；中英文、数字与公式之间留一个半角空格。
-- 术语首次出现时，中文后紧跟反引号括起的英文原文，例如：线积分（`line integral`）、矢量场（`vector field`）、梯度场（`gradient field`）。后文不再重复。括号用全角 `（）`，不用半角 `()`；括号内不加空格。
+- 术语首次出现时，中文后紧跟反引号括起的英文原文，例如：线积分（`line integral`）、矢量场（`vector field`）、梯度场（`gradient field`）。后文不再重复。括号用全角 `（）`，不用半角 `()`；括号内侧不加空格。括号内并列多个英文原文或缩写时，用半角逗号加空格分隔，例如：带选择公理的策梅洛-弗兰克尔公理（`Zermelo-Fraenkel with Choice axioms`, `ZFC`）。
 - 矢量作为变量时一律用 `\boldsymbol`：`$\boldsymbol{r}(t)$`、`$\boldsymbol{F}=M\boldsymbol{i}+N\boldsymbol{j}+P\boldsymbol{k}$`；不用 `\vec`（箭头会抬高行距，破坏 `aligned` 的对齐）。
 - 几何中的有向线段用 `\overrightarrow{AB}`，不用 `\vec{AB}`；它只作线段记号，不当变量名使用。
 - 普通强调用 `**……**`，克制使用；定义、定理的标签才强制加粗。
