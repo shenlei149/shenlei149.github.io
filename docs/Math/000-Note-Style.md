@@ -57,6 +57,7 @@
   \end{aligned}$$
   ```
 - 需要放大的括号用 `\left( \right)`、`\left[ \right]` 自动伸缩，不必一律写 `\bigg`。`\left`/`\right` 不能跨行，也不便左右不对称；这类场合改用 `\bigg( \bigg)`、`\bigg[ \bigg]` 手动指定。定积分求值竖线优先用 `\left. ... \right|_a^b` 或 `\left. ... \right|_{x=a}^{x=b}` 自动伸缩，必要时（如排版更美观或跨行时）改用 `\Big|` 或 `\bigg|` 手动指定。
+- 绝对值用 `\lvert ... \rvert`（需要自动伸缩时用 `\left\lvert ... \right\rvert`），范数用 `\lVert ... \rVert`（`\left\lVert ... \right\rVert`），不用裸 `|` 或 `\|`，避免在一元负号、嵌套绝对值或与集合条件竖线 `\mid` 混用时出现间距错乱。
 - 叉积、旋度等行列式用 `\begin{vmatrix}...\end{vmatrix}`，列间用单个 `&` 分隔（不要用 `&&` 制造多余空列）；`aligned` 中需要并排两列或右侧附注条件（如换元说明）时可用 `&&` 对齐。
 - 组合数“从 $n$ 个中选 $m$ 个”用 `\binom{n}{m}`（需要行内大号时用 `\dbinom{n}{m}`），不用已废弃的 `{n \choose m}`。
 - 微分写在被积函数之后、用 `\,`（窄空格）隔开：`\int_C f(x,y,z)\,ds`；多重积分用 `\iint`、`\iiint`，闭路积分用 `\oint`。
@@ -86,16 +87,16 @@
   > 1. 找 $C$ 的光滑参数方程
   > $$\boldsymbol{r}(t)=g(t)\boldsymbol{i}+h(t)\boldsymbol{j}+k(t)\boldsymbol{k},\quad a\leq t\leq b$$
   > 2. 求积分
-  > $$\int_Cf\,ds=\int_a^bf\big(g(t),h(t),k(t)\big)|\boldsymbol{v}(t)|\,dt$$
+  > $$\int_Cf\,ds=\int_a^bf\big(g(t),h(t),k(t)\big)\lvert\boldsymbol{v}(t)\rvert\,dt$$
   ```
 
-- 证明另起一段，以 `证明：` 开头（概要性证明写 `证明大纲：`；`证明` 不加粗、不换行），紧跟推理；定理陈述在引用块内，证明写在块外。证明末尾同样加 `$\blacksquare$`，写法与例题一致：正文结尾紧接句号后同行，公式结尾写 `\qquad\blacksquare`。
+- 证明另起一段，以 `证明：` 开头（概要性证明写 `证明大纲：`；`证明` 不加粗、不换行），紧跟推理；定理陈述在引用块内，证明写在块外。证明末尾同样加 `$\blacksquare$`，写法与例题一致：正文结尾紧接句号后同行，公式结尾写 `\tag*{$\blacksquare$}`。
 
 ## 六、例题
 
 - 题头写 `例 1 求 ……`：`例` 与序号之间、序号与题干之间各留一个半角空格，题干一行写完，不加粗、不设标题；正文回引同样写作 `例 1`、`例 2`。
 - 解答另起一段，计算题以 `解：` 开头，证明类例题以 `证明：` 开头，紧跟推理；标签不加粗、不换行。答案直接是独立公式时，`解：` 后直接换行接 `$$`；多小问例题可写 `解：（a）...` 或 `解：` 单独成段后逐问写 `（a）`、`（b）`。
-- 例题与习题的解答末尾统一加结束符 `$\blacksquare$`。解答以正文结尾时，紧接最后一句的句号之后，同一行，不加空格；解答以独立公式结尾时，在该公式末尾写 `\qquad\blacksquare`，有 `\tag{n}` 时写在 `\tag` 之前。结束符不加粗、不单独成段。
+- 例题与习题的解答末尾统一加结束符 `$\blacksquare$`。解答以正文结尾时，紧接最后一句的句号之后，同一行，不加空格；解答以独立公式结尾时，在该公式末尾写 `\tag*{$\blacksquare$}` 使结束符右对齐；若该公式同时需要编号 `(n)`，合并写作 `\tag*{(n)\quad$\blacksquare$}`。结束符不加粗、不单独成段。
 - 只给答案的习题，答案末尾同样加 `$\blacksquare$`；同一篇内例题、习题不得有的加、有的不加。
 - 例题编号在每个文件内从 `例 1` 重新开始，跨文件不连续；例题内部的小结用普通段落，不用“注”或 callout。
 
@@ -129,7 +130,7 @@
 3. 每个定义/定理的标签单独一行加粗，正文在 `>` 引用块内；证明以 `证明：` 开头，末尾有 `$\blacksquare$`。
 4. 引用的公式都有 `\tag{n}`，正文用 `$(n)$` 引用。
 5. 多行推导用 `aligned`，等号对齐。
-6. 矢量用 `\boldsymbol`，有向线段用 `\overrightarrow{AB}`，微分前加 `\,`，需要放大的括号用 `\left( \right)` 自动伸缩。
+6. 矢量用 `\boldsymbol`，有向线段用 `\overrightarrow{AB}`，绝对值用 `\lvert \rvert`，范数用 `\lVert \rVert`，微分前加 `\,`，需要放大的括号用 `\left( \right)` 自动伸缩。
 7. 例题统一 `例 N …` / `解：`（或 `证明：`）两段式；例题与习题的解答末尾都有 `$\blacksquare$`。
 8. 图片放在本章 `figures/` 子目录下，语法为裸 `![](figures/...)`，编号以 10 为步长递增且与文件编号一致。
 9. 术语首次出现带反引号英文，外层用全角括号（`（）`）。
@@ -153,8 +154,8 @@ $$S_n=\sum_{k=1}^nf(x_k,y_k,z_k)\Delta s_k$$
 
 由 $(1)$ 可得参数化计算公式
 $$\begin{aligned}
-\int_Cf\,ds&=\int_a^bf\big(g(t),h(t),k(t)\big)|\boldsymbol{v}(t)|\,dt\\
-&=\int_a^bf\big(\boldsymbol{r}(t)\big)\left|\frac{d\boldsymbol{r}}{dt}\right|\,dt
+\int_Cf\,ds&=\int_a^bf\big(g(t),h(t),k(t)\big)\lvert\boldsymbol{v}(t)\rvert\,dt\\
+&=\int_a^bf\big(\boldsymbol{r}(t)\big)\left\lvert\frac{d\boldsymbol{r}}{dt}\right\rvert\,dt
 \end{aligned}$$
 
 ![](figures/010.010.png)
@@ -163,7 +164,7 @@ $$\begin{aligned}
 > 定理陈述。
 
 证明：由 $(1)$ 直接得到
-$$\int_Cf\,ds=\int_a^bf\big(g(t),h(t),k(t)\big)|\boldsymbol{v}(t)|\,dt\qquad\blacksquare$$
+$$\int_Cf\,ds=\int_a^bf\big(g(t),h(t),k(t)\big)\lvert\boldsymbol{v}(t)\rvert\,dt\tag*{$\blacksquare$}$$
 
 例 1 求 $f(x,y,z)=x-3y^2+z$ 在连接原点与 $(1,1,1)$ 的曲线 $C$ 上的积分。
 
@@ -172,5 +173,5 @@ $$\int_Cf\,ds=\int_a^bf\big(g(t),h(t),k(t)\big)|\boldsymbol{v}(t)|\,dt\qquad\bla
 解：由于参数方程的选择与结果无关，取
 $$\boldsymbol{r}(t)=t\boldsymbol{i}+t\boldsymbol{j}+t\boldsymbol{k},\quad 0\leq t\leq 1$$
 于是
-$$\int_Cf\,ds=\sqrt{3}\int_0^1(2t-3t^2)\,dt=\sqrt{3}\left[t^2-t^3\right]_0^1=0\qquad\blacksquare$$
+$$\int_Cf\,ds=\sqrt{3}\int_0^1(2t-3t^2)\,dt=\sqrt{3}\left[t^2-t^3\right]_0^1=0\tag*{$\blacksquare$}$$
 ````
